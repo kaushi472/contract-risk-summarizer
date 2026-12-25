@@ -1,0 +1,618 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Smart Document / Contract Risk Summarizer</title>
+    <style>
+      :root {
+        --bg: #120b05;
+        --panel: #1f1208;
+        --panel-2: #2a170a;
+        --line: rgba(251, 191, 36, 0.24);
+        --text: #fef3c7;
+        --muted: #d4b47a;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: system-ui, -apple-system, sans-serif;
+        color: var(--text);
+        background:
+          radial-gradient(circle at 12% 0%, rgba(245, 158, 11, 0.22), transparent 42%),
+          radial-gradient(circle at 88% 8%, rgba(234, 88, 12, 0.18), transparent 45%),
+          linear-gradient(160deg, #150c05 0%, #221206 50%, #110a04 100%);
+        min-height: 100vh;
+      }
+      .hidden { display: none !important; }
+      .topbar {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+        padding: 14px 22px;
+        border-bottom: 1px solid var(--line);
+        background: rgba(18, 11, 5, 0.9);
+        backdrop-filter: blur(8px);
+        position: sticky;
+        top: 0;
+        z-index: 10;
+      }
+      .brand {
+        font-weight: 800;
+        font-size: 16px;
+        background: linear-gradient(90deg, #fb923c, #facc15);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+      }
+      .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+      input, button {
+        padding: 9px 12px;
+        border-radius: 8px;
+        border: 1px solid var(--line);
+        font-size: 13px;
+      }
+      input { background: #120a04; color: var(--text); }
+      button {
+        background: linear-gradient(135deg, #ea580c, #f59e0b, #facc15);
+        color: #190d02;
+        font-weight: 700;
+        border: none;
+        cursor: pointer;
+      }
+      button.ghost {
+        background: var(--panel-2);
+        color: var(--text);
+        border: 1px solid var(--line);
+      }
+      button.danger {
+        background: rgba(127, 29, 29, 0.45);
+        color: #fecaca;
+        border: 1px solid rgba(248, 113, 113, 0.45);
+      }
+      button.active { outline: 2px solid #facc15; }
+
+      .auth-wrap {
+        min-height: calc(100vh - 64px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+      }
+      .auth-card {
+        width: min(420px, 100%);
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        padding: 26px;
+        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+      }
+      .auth-card h2 { margin: 0 0 6px; color: #fde68a; }
+      .auth-card label { display: block; font-size: 12px; color: var(--muted); margin: 12px 0 5px; }
+      .auth-card input { width: 100%; }
+
+      .container { max-width: 1320px; margin: 20px auto; padding: 0 18px; }
+      .dropzone {
+        border: 2px dashed rgba(250, 204, 21, 0.45);
+        border-radius: 14px;
+        padding: 20px;
+        text-align: center;
+        background: rgba(31, 18, 8, 0.78);
+        margin-bottom: 18px;
+        cursor: pointer;
+      }
+      .dropzone.drag { border-color: #facc15; background: rgba(245, 158, 11, 0.16); }
+      .grid {
+        display: grid;
+        grid-template-columns: 1.3fr 1fr 0.95fr;
+        gap: 14px;
+        align-items: start;
+      }
+      @media (max-width: 1020px) { .grid { grid-template-columns: 1fr; } }
+      .card {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 16px;
+        margin-bottom: 14px;
+      }
+      .card h3 { margin: 0 0 10px; font-size: 14px; color: #fde68a; }
+      .clause {
+        padding: 11px 12px;
+        border-radius: 9px;
+        border-left: 4px solid #22c55e;
+        background: rgba(20, 83, 45, 0.18);
+        margin-bottom: 10px;
+        font-size: 13px;
+        line-height: 1.5;
+      }
+      .clause.high { border-left-color: #ef4444; background: rgba(127, 29, 29, 0.28); }
+      .clause.medium { border-left-color: #f59e0b; background: rgba(120, 53, 15, 0.32); }
+      .badge {
+        display: inline-block;
+        padding: 2px 9px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 800;
+        text-transform: uppercase;
+      }
+      .low { background: #14532d; color: #86efac; }
+      .medium { background: #78350f; color: #fde047; }
+      .high { background: #7f1d1d; color: #fca5a5; }
+      .score-num { font-size: 34px; font-weight: 800; color: #facc15; }
+      .muted { color: var(--muted); font-size: 12px; }
+      .flag-item {
+        padding: 9px 10px;
+        border-radius: 8px;
+        background: rgba(18, 10, 4, 0.72);
+        border: 1px solid var(--line);
+        margin-bottom: 8px;
+        font-size: 12.5px;
+      }
+      table { width: 100%; border-collapse: collapse; font-size: 13px; }
+      th, td { padding: 9px; border-bottom: 1px solid rgba(251, 191, 36, 0.14); text-align: left; }
+      th { color: #fcd34d; }
+
+      .modal-backdrop {
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.76);
+        display: none;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+        z-index: 50;
+      }
+      .modal-backdrop.open { display: flex; }
+      .report-sheet {
+        width: min(820px, 100%);
+        max-height: 90vh;
+        overflow: auto;
+        background: #ffffff;
+        color: #1c1917;
+        border-radius: 14px;
+        padding: 28px;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+      }
+      .rpt-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        border-bottom: 2px solid #f59e0b;
+        padding-bottom: 14px;
+        margin-bottom: 18px;
+      }
+      .rpt-brand { font-size: 22px; font-weight: 800; color: #111827; margin: 0; }
+      .rpt-pill { background: #fef3c7; color: #92400e; border: 1px solid #f59e0b; padding: 6px 12px; border-radius: 999px; font-weight: 700; font-size: 12px; }
+      .rpt-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 14px 0 18px; }
+      @media (max-width: 680px) { .rpt-cols { grid-template-columns: 1fr; } }
+      .rpt-box { border: 1px solid #e5e7eb; border-radius: 10px; padding: 14px; background: #fafafa; }
+      .rpt-box h4 { margin: 0 0 10px; font-size: 14px; }
+      .rpt-box.red { border-color: #fecaca; background: #fef2f2; }
+      .rpt-box.green { border-color: #bbf7d0; background: #f0fdf4; }
+      .rpt-table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }
+      .rpt-table th, .rpt-table td { border: 1px solid #e5e7eb; padding: 8px 10px; color: #1f2937; }
+      .rpt-table th { background: #fffbeb; color: #92400e; }
+      .rpt-footer {
+        margin-top: 18px;
+        padding-top: 12px;
+        border-top: 1px solid #e5e7eb;
+        display: flex;
+        justify-content: space-between;
+        font-size: 12px;
+        color: #15803d;
+        font-weight: 600;
+      }
+      @media print {
+        body * { visibility: hidden; }
+        .report-sheet, .report-sheet * { visibility: visible; }
+        .report-sheet { position: fixed; inset: 0; max-height: none; border-radius: 0; box-shadow: none; padding: 20px; }
+        .no-print { display: none !important; }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">Smart Document / Contract Risk Summarizer</div>
+      <div id="userBar" class="row hidden">
+        <span id="userEmailLabel" class="muted"></span>
+        <button id="logoutBtn" type="button" class="ghost">Logout</button>
+      </div>
+    </header>
+
+    <section id="authGate" class="auth-wrap">
+      <div class="auth-card">
+        <h2 id="authHeading">Sign in to continue</h2>
+        <div class="muted">Account required before uploading or scanning contracts.</div>
+
+        <label for="authEmail">Email (Gmail supported)</label>
+        <input id="authEmail" type="email" placeholder="you@gmail.com" />
+
+        <label for="authPassword">Password</label>
+        <input id="authPassword" type="password" placeholder="At least 6 characters" />
+
+        <div class="row" style="margin-top: 16px;">
+          <button id="submitAuthBtn" type="button" style="flex: 1;">Login</button>
+          <button id="toggleAuthModeBtn" type="button" class="ghost">Create account</button>
+        </div>
+
+        <div id="authMsg" class="muted" style="margin-top: 12px; color: #fca5a5;"></div>
+      </div>
+    </section>
+
+    <main id="appWorkspace" class="container hidden">
+      <div id="dropzone" class="dropzone">
+        <div style="font-weight: 700; font-size: 15px;">Drag &amp; Drop Contract PDF Here</div>
+        <div class="muted" style="margin: 6px 0 12px;">Privacy Notice: Raw PDF is processed for analysis and stored only as metadata + report.</div>
+        <div class="row" style="justify-content: center;">
+          <input id="title" type="text" placeholder="Optional title" />
+          <input id="pdfFile" type="file" accept="application/pdf,.pdf" />
+          <button id="analyzeBtn" type="button">Analyze PDF</button>
+        </div>
+        <div id="statusText" class="muted" style="margin-top: 10px;"></div>
+      </div>
+
+      <section class="grid">
+        <div>
+          <div class="card">
+            <h3>Clause-by-Clause Breakdown (Risks vs Good Signals)</h3>
+            <div id="clausesList" class="muted">Upload a PDF to inspect risk clauses and favorable terms.</div>
+          </div>
+          <div class="card">
+            <div class="row" style="justify-content: space-between; margin-bottom: 8px;">
+              <h3 style="margin: 0;">Saved Documents</h3>
+              <div class="row">
+                <button id="refreshBtn" type="button" class="ghost">Refresh</button>
+                <button id="clearHistoryBtn" type="button" class="danger">Clear History</button>
+              </div>
+            </div>
+            <table>
+              <thead>
+                <tr><th>ID</th><th>Title</th><th>Pages</th><th>Score</th><th>Summary</th></tr>
+              </thead>
+              <tbody id="docsBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div>
+          <div class="card">
+            <h3>Risk Score &amp; Plain-Language Summary</h3>
+            <div class="row" style="justify-content: space-between;">
+              <span id="scoreValue" class="score-num">--/100</span>
+              <span id="levelBadge" class="badge low">IDLE</span>
+            </div>
+            <p id="summaryText" class="muted" style="margin-top: 10px;">No document analyzed yet.</p>
+          </div>
+          <div class="card">
+            <h3>Key Dates</h3>
+            <div id="datesList" class="muted">No dates extracted yet.</div>
+          </div>
+        </div>
+
+        <div>
+          <div class="card">
+            <h3>Risk Filter</h3>
+            <div class="row" style="margin-bottom: 12px;">
+              <button type="button" class="ghost filter-btn active" data-sev="all">All</button>
+              <button type="button" class="ghost filter-btn" data-sev="high">High Risk</button>
+              <button type="button" class="ghost filter-btn" data-sev="medium">Medium Risk</button>
+              <button type="button" class="ghost filter-btn" data-sev="low">Good / Low</button>
+            </div>
+            <h3>Red Flags</h3>
+            <div id="flagsList" class="muted">No red flags yet.</div>
+            <button id="openReportBtn" type="button" style="width: 100%; margin-top: 12px;">Download Summary Report (PDF)</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <div id="reportModal" class="modal-backdrop">
+      <div class="report-sheet">
+        <div class="row no-print" style="justify-content: space-between; margin-bottom: 16px;">
+          <strong style="color:#111827;">Generating PDF Report Preview</strong>
+          <div class="row">
+            <button id="printBtn" type="button">Print / Save as PDF</button>
+            <button id="closeReportBtn" type="button" class="ghost">Close</button>
+          </div>
+        </div>
+
+        <div class="rpt-header">
+          <div>
+            <h2 class="rpt-brand">Smart Document Summary Report</h2>
+            <div id="rptMeta" style="color:#4b5563; font-size:13px; margin-top:4px;"></div>
+          </div>
+          <span id="rptRiskPill" class="rpt-pill">RISK</span>
+        </div>
+
+        <div class="rpt-box" style="margin-bottom:14px;">
+          <h4>Executive Summary</h4>
+          <p id="rptSummary" style="margin:0; font-size:13.5px; line-height:1.5;"></p>
+        </div>
+
+        <div class="rpt-cols">
+          <div class="rpt-box red">
+            <h4>Red Flags (Watch Out)</h4>
+            <ul id="rptRedFlags" style="margin:0; padding-left:18px; font-size:13px;"></ul>
+          </div>
+          <div class="rpt-box green">
+            <h4>Good / Favorable Signals</h4>
+            <ul id="rptGoodSignals" style="margin:0; padding-left:18px; font-size:13px;"></ul>
+          </div>
+        </div>
+
+        <div class="rpt-box">
+          <h4>Key Dates &amp; Extracted Signals</h4>
+          <table class="rpt-table">
+            <thead>
+              <tr><th>Item</th><th>Severity / Type</th><th>Details</th></tr>
+            </thead>
+            <tbody id="rptDatesRows"></tbody>
+          </table>
+        </div>
+
+        <div class="rpt-footer">
+          <span>Privacy Secured · Metadata &amp; Report Only</span>
+          <span id="rptGeneratedAt"></span>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const API = 'http://localhost:4000/api';
+      let token = localStorage.getItem('crs_token') || '';
+      let userEmail = localStorage.getItem('crs_email') || '';
+      let authMode = 'login';
+      let currentReport = null;
+      let activeSeverity = 'all';
+
+      const $ = (id) => document.getElementById(id);
+
+      function syncAuthGate() {
+        const authed = Boolean(token);
+        $('authGate').classList.toggle('hidden', authed);
+        $('appWorkspace').classList.toggle('hidden', !authed);
+        $('userBar').classList.toggle('hidden', !authed);
+        $('userEmailLabel').textContent = userEmail ? `Signed in: ${userEmail}` : '';
+      }
+
+      function setAuthMode(mode) {
+        authMode = mode;
+        $('authHeading').textContent = mode === 'login' ? 'Sign in to continue' : 'Create your account';
+        $('submitAuthBtn').textContent = mode === 'login' ? 'Login' : 'Register';
+        $('toggleAuthModeBtn').textContent = mode === 'login' ? 'Create account' : 'Back to login';
+        $('authMsg').textContent = '';
+      }
+
+      function setSession(t, email = '') {
+        token = t || '';
+        userEmail = email || '';
+        if (token) {
+          localStorage.setItem('crs_token', token);
+          localStorage.setItem('crs_email', userEmail);
+        } else {
+          localStorage.removeItem('crs_token');
+          localStorage.removeItem('crs_email');
+        }
+        syncAuthGate();
+      }
+
+      function levelFromScore(score) {
+        const n = Number(score || 0);
+        return n >= 60 ? 'high' : n >= 25 ? 'medium' : 'low';
+      }
+
+      async function handleAuthSubmit() {
+        const email = $('authEmail').value.trim();
+        const password = $('authPassword').value;
+        $('authMsg').textContent = '';
+        if (!email || !password) {
+          $('authMsg').textContent = 'Enter both email and password.';
+          return;
+        }
+        const res = await fetch(`${API}/auth/${authMode}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          $('authMsg').textContent = data.error || 'Authentication failed';
+          return;
+        }
+        setSession(data.token, email);
+        await loadDocs();
+      }
+
+      function buildGoodSignals(findings = []) {
+        const good = [];
+        const has = (id) => findings.some((f) => f.id === id);
+        if (!has('unlimited_liability')) good.push('No unlimited liability trigger detected in scanned clauses.');
+        if (!has('auto_renewal')) good.push('No automatic renewal lock-in flag detected.');
+        if (!has('short_notice')) good.push('No short-notice termination penalty detected.');
+        return good.length ? good : ['Standard contract structure noted; verify exact terms with legal counsel.'];
+      }
+
+      function renderAnalysis(payload) {
+        currentReport = payload;
+        const { analysis, title, pageCount, keyDates = [] } = payload;
+        const findings = analysis.findings || [];
+        const goodSignals = buildGoodSignals(findings);
+
+        $('scoreValue').textContent = `${analysis.riskScore}/100`;
+        $('levelBadge').textContent = analysis.riskLevel;
+        $('levelBadge').className = `badge ${analysis.riskLevel}`;
+        $('summaryText').textContent = analysis.summary;
+
+        $('datesList').innerHTML = keyDates.length
+          ? keyDates.map((d) => `<div class="flag-item">${d}</div>`).join('')
+          : '<span class="muted">No dates detected in PDF.</span>';
+
+        const filteredFlags = activeSeverity === 'all'
+          ? findings
+          : activeSeverity === 'low'
+            ? []
+            : findings.filter((f) => f.severity === activeSeverity);
+
+        $('flagsList').innerHTML = activeSeverity === 'low'
+          ? goodSignals.map((g) => `<div class="flag-item"><span class="badge low">GOOD</span> <span style="margin-left:6px;">${g}</span></div>`).join('')
+          : filteredFlags.length
+            ? filteredFlags.map((f) => `
+                <div class="flag-item">
+                  <span class="badge ${f.severity}">${f.severity}</span>
+                  <strong style="margin-left:6px;">${f.label}</strong>
+                  <div class="muted">Score weight: +${f.weight}</div>
+                </div>
+              `).join('')
+            : '<span class="muted">No red flags for this filter.</span>';
+
+        const clauseCards = [];
+        if (activeSeverity === 'all' || activeSeverity === 'high' || activeSeverity === 'medium') {
+          findings
+            .filter((f) => activeSeverity === 'all' || f.severity === activeSeverity)
+            .forEach((f) => {
+              clauseCards.push(`
+                <div class="clause ${f.severity}">
+                  <span class="badge ${f.severity}">${f.severity}</span>
+                  <strong style="margin-left:6px;">${f.label}</strong>
+                  <div class="muted" style="margin-top:4px;">Rule: ${f.id} · Contribution: +${f.weight}</div>
+                </div>
+              `);
+            });
+        }
+        if (activeSeverity === 'all' || activeSeverity === 'low') {
+          goodSignals.forEach((g) => {
+            clauseCards.push(`
+              <div class="clause">
+                <span class="badge low">GOOD</span>
+                <strong style="margin-left:6px;">Favorable / Clear Check</strong>
+                <div class="muted" style="margin-top:4px;">${g}</div>
+              </div>
+            `);
+          });
+        }
+        $('clausesList').innerHTML = clauseCards.join('') || '<div class="muted">No items to display.</div>';
+
+        $('rptMeta').textContent = `Document: ${title} · Pages: ${pageCount}`;
+        $('rptRiskPill').textContent = `${analysis.riskLevel.toUpperCase()} · ${analysis.riskScore}/100`;
+        $('rptSummary').textContent = analysis.summary;
+        $('rptRedFlags').innerHTML = findings.length
+          ? findings.map((f) => `<li><strong>${f.label}</strong> (${f.severity}, +${f.weight})</li>`).join('')
+          : '<li>No high-priority red flags detected.</li>';
+        $('rptGoodSignals').innerHTML = goodSignals.map((g) => `<li>${g}</li>`).join('');
+        $('rptDatesRows').innerHTML = keyDates.length
+          ? keyDates.map((d) => `<tr><td>Key Date</td><td>Schedule</td><td>${d}</td></tr>`).join('')
+          : '<tr><td>Key Dates</td><td>Info</td><td>No explicit dates found in PDF text</td></tr>';
+        $('rptGeneratedAt').textContent = `Generated: ${new Date().toLocaleString()}`;
+      }
+
+      async function analyzeFile(file) {
+        if (!token) return syncAuthGate();
+        if (!file) return alert('Select a PDF file');
+        $('statusText').textContent = 'Processing & scanning PDF...';
+
+        const fd = new FormData();
+        fd.append('file', file);
+        if ($('title').value.trim()) fd.append('title', $('title').value.trim());
+
+        const res = await fetch(`${API}/docs/analyze`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+          body: fd,
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          $('statusText').textContent = '';
+          if (res.status === 401) setSession('');
+          return alert(data.detail || data.error || 'Analyze failed');
+        }
+        $('statusText').textContent = `Analyzed ${data.title} (ID #${data.documentId})`;
+        renderAnalysis(data);
+        await loadDocs();
+      }
+
+      async function loadDocs() {
+        if (!token) return;
+        const res = await fetch(`${API}/docs`, { headers: { Authorization: `Bearer ${token}` } });
+        if (res.status === 401) return setSession('');
+        const data = await res.json();
+        if (!res.ok) return;
+        $('docsBody').innerHTML = (data.documents || []).map((d) => {
+          const lvl = levelFromScore(d.risk_score);
+          return `<tr>
+            <td>${d.id}</td>
+            <td>${d.title}</td>
+            <td>${d.page_count ?? '-'}</td>
+            <td><span class="badge ${lvl}">${d.risk_score ?? '-'}</span></td>
+            <td>${d.summary_text || ''}</td>
+          </tr>`;
+        }).join('');
+      }
+
+      async function clearHistory() {
+        if (!token) return syncAuthGate();
+        if (!confirm('Clear all saved documents and analysis history for this account?')) return;
+        const res = await fetch(`${API}/docs`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await res.json();
+        if (!res.ok) return alert(data.error || 'Failed to clear history');
+        currentReport = null;
+        $('docsBody').innerHTML = '';
+        $('clausesList').innerHTML = '<span class="muted">History cleared. Upload a PDF to scan.</span>';
+        $('flagsList').innerHTML = '<span class="muted">No red flags yet.</span>';
+        $('datesList').innerHTML = '<span class="muted">No dates extracted yet.</span>';
+        $('scoreValue').textContent = '--/100';
+        $('levelBadge').textContent = 'IDLE';
+        $('levelBadge').className = 'badge low';
+        $('summaryText').textContent = 'No document analyzed yet.';
+        $('statusText').textContent = '';
+      }
+
+      $('toggleAuthModeBtn').onclick = () => setAuthMode(authMode === 'login' ? 'register' : 'login');
+      $('submitAuthBtn').onclick = handleAuthSubmit;
+      $('logoutBtn').onclick = () => {
+        currentReport = null;
+        setSession('');
+      };
+      $('analyzeBtn').onclick = () => analyzeFile($('pdfFile').files?.[0]);
+      $('refreshBtn').onclick = loadDocs;
+      $('clearHistoryBtn').onclick = clearHistory;
+
+      document.querySelectorAll('.filter-btn').forEach((btn) => {
+        btn.onclick = () => {
+          document.querySelectorAll('.filter-btn').forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          activeSeverity = btn.dataset.sev;
+          if (currentReport) renderAnalysis(currentReport);
+        };
+      });
+
+      const dz = $('dropzone');
+      dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('drag'); };
+      dz.ondragleave = () => dz.classList.remove('drag');
+      dz.ondrop = (e) => {
+        e.preventDefault();
+        dz.classList.remove('drag');
+        const f = e.dataTransfer?.files?.[0];
+        if (f) {
+          $('pdfFile').files = e.dataTransfer.files;
+          analyzeFile(f);
+        }
+      };
+
+      $('openReportBtn').onclick = () => {
+        if (!currentReport) return alert('Analyze a PDF first');
+        $('reportModal').classList.add('open');
+      };
+      $('closeReportBtn').onclick = () => $('reportModal').classList.remove('open');
+      $('printBtn').onclick = () => window.print();
+
+      syncAuthGate();
+      if (token) loadDocs();
+    </script>
+  </body>
+</html>
