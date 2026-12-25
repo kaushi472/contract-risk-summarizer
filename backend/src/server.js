@@ -22,10 +22,10 @@ app.use((err, req, res, next) => {
   res.status(err.status || 500).json({ error: err.message || 'Internal server error' });
 });
 
-if (require.main === module) {
+if (!process.env.VERCEL) {
   app.listen(PORT, () => {
-  console.log(`Server running on http://localhost:${PORT}`);
-});
+    console.log(`Server running on http://localhost:${PORT}`);
+  });
 }
 
-module.exports = app;
+export default app;
