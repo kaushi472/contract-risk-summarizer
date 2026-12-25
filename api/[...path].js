@@ -1,9 +1,5 @@
-const app = require("../backend/src/server");
+import app from "../backend/src/server.js";
 
-module.exports = (req, res) => {
-  if (req.url && req.url.startsWith("/api/")) {
-    const withoutApi = req.url.replace(/^\/api/, "") || "/";
-    req.url = withoutApi;
-  }
+export default function handler(req, res) {
   return app(req, res);
-};
+}
