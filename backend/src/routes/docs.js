@@ -133,7 +133,9 @@ router.post('/analyze', requireAuth, upload.single('file'), async (req, res) => 
       ]
     );
 
-    return res.status(201).json({
+        return res.status(201).json({
+      extractedLength: extractedText.length,
+      textPreview: extractedText.slice(0, 240),
       documentId,
       title,
       pageCount,
