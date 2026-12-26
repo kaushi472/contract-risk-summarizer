@@ -1,6 +1,19 @@
 ﻿<!doctype html>
 <html lang="en">
   <head>
+<script>
+if (typeof globalThis.DOMMatrix === 'undefined') {
+  globalThis.DOMMatrix = class DOMMatrix {
+    constructor() { this.a = 1; this.b = 0; this.c = 0; this.d = 1; this.e = 0; this.f = 0; }
+    multiply() { return this; }
+    translate() { return this; }
+    scale() { return this; }
+    rotate() { return this; }
+    inverse() { return this; }
+    transformPoint(p) { return p || { x: 0, y: 0 }; }
+  };
+}
+</script>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Smart Document / Contract Risk Summarizer</title>
@@ -215,6 +228,19 @@
   </head>
   <body>
     <header class="topbar">
+<script>
+if (typeof globalThis.DOMMatrix === 'undefined') {
+  globalThis.DOMMatrix = class DOMMatrix {
+    constructor() { this.a = 1; this.b = 0; this.c = 0; this.d = 1; this.e = 0; this.f = 0; }
+    multiply() { return this; }
+    translate() { return this; }
+    scale() { return this; }
+    rotate() { return this; }
+    inverse() { return this; }
+    transformPoint(p) { return p || { x: 0, y: 0 }; }
+  };
+}
+</script>
       <div class="brand">Smart Document / Contract Risk Summarizer</div>
       <div id="userBar" class="row hidden">
         <span id="userEmailLabel" class="muted"></span>
