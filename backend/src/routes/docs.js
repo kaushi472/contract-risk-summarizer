@@ -19,19 +19,36 @@ async function extractPdfInfo(buffer) {
 
   const chunks = [];
 
+  const decodePdfEscapes = (s) =>
+    s
+      .replace(/\\([nrtbf()\\])/g, (_, ch) =>
+        ch === 'n' ? '\n' : ch === 'r' ? '\r' : ch === 't' ? '\t' : ch
+      )
+      .replace(/\\([0-7]{1,3})/g, (_, oct) => String.fromCharCode(parseInt(oct, 8)));
+
   const extractOperators = (content) => {
     const out = [];
-    for (const m of content.matchAll(/\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*Tj/g)) {
-      out.push(m[1]);
-    }
-    for (const m of content.matchAll(/\[([\s\S]*?)\]\s*TJ/g)) {
-      const inner = [...m[1].matchAll(/\(([^()\\]*(?:\\.[^()\\]*)*)\)/g)].map((x) => x[1]).join('');
-      if (inner) out.push(inner);
-    }
-    for (const m of content.matchAll(/<([0-9A-Fa-f\s]{4,})>\s*Tj/g)) {
-      const hex = m[1].replace(/\s+/g, '');
-      const decodedHex = Buffer.from(hex, 'hex').toString('latin1').replace(/[^\x20-\x7E]+/g, ' ').trim();
-      if (decodedHex) out.push(decodedHex);
+    const blocks = [...content.matchAll(/BT\b([\s\S]*?)\bET\b/g)].map((m) => m[1]);
+    const targets = blocks.length ? blocks : [content];
+
+    for (const block of targets) {
+      for (const m of block.matchAll(/\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*Tj/g)) {
+        out.push(decodePdfEscapes(m[1]));
+      }
+      for (const m of block.matchAll(/\[([\s\S]*?)\]\s*TJ/g)) {
+        const parts = [...m[1].matchAll(/\(([^()\\]*(?:\\.[^()\\]*)*)\)/g)].map((x) =>
+          decodePdfEscapes(x[1])
+        );
+        if (parts.length) out.push(parts.join(''));
+      }
+      for (const m of block.matchAll(/<([0-9A-Fa-f\s]{4,})>\s*Tj/g)) {
+        const hex = m[1].replace(/\s+/g, '');
+        const decodedHex = Buffer.from(hex, 'hex')
+          .toString('latin1')
+          .replace(/[^\x20-\x7E]+/g, ' ')
+          .trim();
+        if (decodedHex) out.push(decodedHex);
+      }
     }
     return out.join(' ');
   };
@@ -52,24 +69,16 @@ async function extractPdfInfo(buffer) {
     if (decoded) {
       const opsText = extractOperators(decoded);
       if (opsText.trim()) chunks.push(opsText);
-      const readable = decoded.replace(/[^\x20-\x7E\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
-      if (readable.length > 10) chunks.push(readable);
     }
   }
 
-  let text = chunks
+  const text = chunks
     .join('\n')
-    .replace(/\\([nrtbf()\\])/g, (_, ch) => (ch === 'n' ? '\n' : ch === 'r' ? '\r' : ch === 't' ? '\t' : ch))
-    .replace(/\\([0-7]{1,3})/g, (_, oct) => String.fromCharCode(parseInt(oct, 8)))
     .replace(/[^\x20-\x7E\r\n]+/g, ' ')
     .replace(/[ \t]+/g, ' ')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
     .slice(0, 30000);
-
-  if (!text) {
-    text = raw.replace(/[^\x20-\x7E\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 10000);
-  }
 
   return { text, pageCount };
 }
