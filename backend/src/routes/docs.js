@@ -17,7 +17,39 @@ async function extractPdfInfo(buffer) {
   const pageMatches = raw.match(/\/Type\s*\/Page\b(?!\s*s)/g);
   const pageCount = Math.max(1, pageMatches ? pageMatches.length : 1);
 
-  const chunks = [];
+  const inflateStream = (streamBuf) => {
+    for (const fn of [zlib.inflateSync, zlib.inflateRawSync, zlib.unzipSync]) {
+      try {
+        return fn(streamBuf).toString('latin1');
+      } catch {}
+    }
+    return null;
+  };
+
+  const decodedStreams = [];
+  const streamRegex = /stream[\r\n]+([\s\S]*?)[\r\n]+endstream/g;
+  for (const m of raw.matchAll(streamRegex)) {
+    const dec = inflateStream(Buffer.from(m[1], 'latin1'));
+    if (dec) decodedStreams.push(dec);
+  }
+
+  const cmap = new Map();
+  const allSources = [raw, ...decodedStreams];
+  for (const src of allSources) {
+    for (const m of src.matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g)) {
+      const codeHex = m[1].toUpperCase();
+      const uniHex = m[2].toUpperCase();
+      if (uniHex.length >= 2 && uniHex.length <= 8) {
+        const str = Buffer.from(uniHex, 'hex').swap16 ? null : null;
+        let decoded = '';
+        for (let i = 0; i < uniHex.length; i += 4) {
+          const part = uniHex.slice(i, i + 4).padEnd(4, '0');
+          decoded += String.fromCharCode(parseInt(part, 16));
+        }
+        if (decoded.trim()) cmap.set(codeHex, decoded);
+      }
+    }
+  }
 
   const decodePdfEscapes = (s) =>
     s
@@ -26,50 +58,45 @@ async function extractPdfInfo(buffer) {
       )
       .replace(/\\([0-7]{1,3})/g, (_, oct) => String.fromCharCode(parseInt(oct, 8)));
 
+  const decodeHexToken = (hex) => {
+    const clean = hex.replace(/\s+/g, '').toUpperCase();
+    if (!clean) return '';
+    if (cmap.size > 0) {
+      const step = [...cmap.keys()][0]?.length || 4;
+      let out = '';
+      for (let i = 0; i < clean.length; i += step) {
+        const token = clean.slice(i, i + step);
+        out += cmap.get(token) || '';
+      }
+      if (out.trim()) return out;
+    }
+    return Buffer.from(clean, 'hex').toString('latin1').replace(/[^\x20-\x7E]+/g, ' ');
+  };
+
+  const chunks = [];
   const extractOperators = (content) => {
     const out = [];
-    const blocks = [...content.matchAll(/BT\b([\s\S]*?)\bET\b/g)].map((m) => m[1]);
-    const targets = blocks.length ? blocks : [content];
-
-    for (const block of targets) {
-      for (const m of block.matchAll(/\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*Tj/g)) {
-        out.push(decodePdfEscapes(m[1]));
+    for (const m of content.matchAll(/\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*Tj/g)) {
+      out.push(decodePdfEscapes(m[1]));
+    }
+    for (const m of content.matchAll(/\[([\s\S]*?)\]\s*TJ/g)) {
+      const parts = [];
+      for (const tok of m[1].matchAll(/\(([^()\\]*(?:\\.[^()\\]*)*)\)|<([0-9A-Fa-f\s]+)>/g)) {
+        if (tok[1] !== undefined) parts.push(decodePdfEscapes(tok[1]));
+        else if (tok[2] !== undefined) parts.push(decodeHexToken(tok[2]));
       }
-      for (const m of block.matchAll(/\[([\s\S]*?)\]\s*TJ/g)) {
-        const parts = [...m[1].matchAll(/\(([^()\\]*(?:\\.[^()\\]*)*)\)/g)].map((x) =>
-          decodePdfEscapes(x[1])
-        );
-        if (parts.length) out.push(parts.join(''));
-      }
-      for (const m of block.matchAll(/<([0-9A-Fa-f\s]{4,})>\s*Tj/g)) {
-        const hex = m[1].replace(/\s+/g, '');
-        const decodedHex = Buffer.from(hex, 'hex')
-          .toString('latin1')
-          .replace(/[^\x20-\x7E]+/g, ' ')
-          .trim();
-        if (decodedHex) out.push(decodedHex);
-      }
+      if (parts.length) out.push(parts.join(''));
+    }
+    for (const m of content.matchAll(/<([0-9A-Fa-f\s]{2,})>\s*Tj/g)) {
+      const dec = decodeHexToken(m[1]);
+      if (dec.trim()) out.push(dec);
     }
     return out.join(' ');
   };
 
-  const directOps = extractOperators(raw);
-  if (directOps.trim()) chunks.push(directOps);
-
-  const streamRegex = /stream[\r\n]+([\s\S]*?)[\r\n]+endstream/g;
-  for (const m of raw.matchAll(streamRegex)) {
-    const streamBuf = Buffer.from(m[1], 'latin1');
-    let decoded = null;
-    for (const fn of [zlib.inflateSync, zlib.inflateRawSync, zlib.unzipSync]) {
-      try {
-        decoded = fn(streamBuf).toString('latin1');
-        break;
-      } catch {}
-    }
-    if (decoded) {
-      const opsText = extractOperators(decoded);
-      if (opsText.trim()) chunks.push(opsText);
-    }
+  for (const src of allSources) {
+    const t = extractOperators(src);
+    if (t.trim()) chunks.push(t);
   }
 
   const text = chunks
