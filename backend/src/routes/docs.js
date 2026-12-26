@@ -10,92 +10,69 @@ const require = createRequire(import.meta.url);
 const router = Router();
 
 async function extractPdfInfo(buffer) {
-  let pdfParseModule = null;
-  try {
-    pdfParseModule = await import('pdf-parse');
-  } catch {
-    try {
-      pdfParseModule = require('pdf-parse');
-    } catch {
-      pdfParseModule = null;
-    }
-  }
-
-  const bytes = buffer instanceof Uint8Array ? new Uint8Array(buffer) : new Uint8Array(Buffer.from(buffer));
-
-  if (pdfParseModule && typeof pdfParseModule.PDFParse === 'function') {
-    const parser = new pdfParseModule.PDFParse({ data: bytes });
-    try {
-      const result = await parser.getText();
-      const text = String(result?.text || '').trim();
-      const pageCount = Number(result?.total || result?.numpages || 1) || 1;
-      if (text.length > 0) {
-        return { text, pageCount };
-      }
-    } catch (e) {
-      console.warn('PDFParse failed, using fallback:', e?.message || e);
-    } finally {
-      if (typeof parser.destroy === 'function') {
-        await parser.destroy().catch(() => {});
-      }
-    }
-  }
-
-  const fn =
-    typeof pdfParseModule === 'function'
-      ? pdfParseModule
-      : typeof pdfParseModule?.default === 'function'
-        ? pdfParseModule.default
-        : null;
-
-  if (fn) {
-    try {
-      const parsed = await fn(buffer);
-      const text = String(parsed?.text || '').trim();
-      const pageCount = Number(parsed?.numpages || parsed?.total || 1) || 1;
-      if (text.length > 0) {
-        return { text, pageCount };
-      }
-    } catch (e) {
-      console.warn('CJS pdf-parse failed, using fallback:', e?.message || e);
-    }
-  }
-
   const zlib = await import('zlib');
-  const raw = buffer.toString('latin1');
-  const parts = [];
+  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
+  const raw = buf.toString('latin1');
 
-  for (const m of raw.matchAll(/\(([^()\\]{2,})\)/g)) {
-    parts.push(m[1]);
-  }
+  const pageMatches = raw.match(/\/Type\s*\/Page\b(?!\s*s)/g);
+  const pageCount = Math.max(1, pageMatches ? pageMatches.length : 1);
+
+  const chunks = [];
+
+  const extractOperators = (content) => {
+    const out = [];
+    for (const m of content.matchAll(/\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*Tj/g)) {
+      out.push(m[1]);
+    }
+    for (const m of content.matchAll(/\[([\s\S]*?)\]\s*TJ/g)) {
+      const inner = [...m[1].matchAll(/\(([^()\\]*(?:\\.[^()\\]*)*)\)/g)].map((x) => x[1]).join('');
+      if (inner) out.push(inner);
+    }
+    return out.join(' ');
+  };
+
+  const directOps = extractOperators(raw);
+  if (directOps.trim()) chunks.push(directOps);
 
   const streamRegex = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
   for (const m of raw.matchAll(streamRegex)) {
+    const streamBuf = Buffer.from(m[1], 'latin1');
+    let decoded = null;
     try {
-      const inflated = zlib.inflateSync(Buffer.from(m[1], 'latin1')).toString('latin1');
-      const textMatches = [...inflated.matchAll(/\(([^()\\]{2,})\)/g)].map((x) => x[1]);
-      if (textMatches.length) {
-        parts.push(textMatches.join(' '));
-      } else {
-        parts.push(inflated.replace(/[^\x20-\x7E\r\n]+/g, ' '));
-      }
+      decoded = zlib.inflateSync(streamBuf).toString('latin1');
     } catch {
-      // ignore non-flate streams
+      try {
+        decoded = zlib.inflateRawSync(streamBuf).toString('latin1');
+      } catch {
+        decoded = null;
+      }
+    }
+    if (decoded) {
+      const opsText = extractOperators(decoded);
+      if (opsText.trim()) {
+        chunks.push(opsText);
+      } else {
+        const readable = decoded.replace(/[^\x20-\x7E\r\n]+/g, ' ').trim();
+        if (readable.length > 20) chunks.push(readable);
+      }
     }
   }
 
-  const extracted = parts
-    .join(' ')
-    .replace(/\\[nrt]/g, ' ')
+  let text = chunks
+    .join('\n')
+    .replace(/\\([nrtbf()\\])/g, (_, ch) => (ch === 'n' ? '\n' : ch === 'r' ? '\r' : ch === 't' ? '\t' : ch))
+    .replace(/\\([0-7]{1,3})/g, (_, oct) => String.fromCharCode(parseInt(oct, 8)))
     .replace(/[^\x20-\x7E\r\n]+/g, ' ')
-    .replace(/\s+/g, ' ')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
     .trim()
-    .slice(0, 20000);
+    .slice(0, 30000);
 
-  return {
-    text: extracted || 'PDF uploaded (no readable text extracted).',
-    pageCount: 1,
-  };
+  if (!text) {
+    text = raw.replace(/[^\x20-\x7E\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 10000);
+  }
+
+  return { text, pageCount };
 }
 
 function extractKeyDates(text = '') {
