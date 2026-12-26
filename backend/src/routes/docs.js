@@ -2,7 +2,6 @@ import crypto from 'crypto';
 import { createRequire } from 'module';
 import { Router } from 'express';
 import jwt from 'jsonwebtoken';
-import * as pdfParseModule from 'pdf-parse';
 import { upload } from '../middleware/upload.js';
 import { pool } from '../db/pool.js';
 import { analyzeContractText } from '../services/riskscanner.js';
@@ -11,31 +10,38 @@ const require = createRequire(import.meta.url);
 const router = Router();
 
 async function extractPdfInfo(buffer) {
-  if (typeof pdfParseModule.PDFParse === 'function') {
-    const parser = new pdfParseModule.PDFParse({ data: buffer });
-    try {
-      const result = await parser.getText();
-      return {
-        text: String(result?.text || '').trim(),
-        pageCount: Number(result?.numpages || result?.total || 1) || 1,
-      };
-    } finally {
-      if (typeof parser.destroy === 'function') {
-        await parser.destroy().catch(() => {});
-      }
-    }
-  }
+let pdfParseModule = null;
+try {
+pdfParseModule = await import('pdf-parse');
+} catch {
+pdfParseModule = null;
+}
 
-  const cjsPdfParse =
-    typeof pdfParseModule.default === 'function'
-      ? pdfParseModule.default
-      : require('pdf-parse');
-
-  const parsed = await cjsPdfParse(buffer);
+if (pdfParseModule && typeof pdfParseModule.PDFParse === 'function') {
+const parser = new pdfParseModule.PDFParse({ data: buffer });
+try {
+  const result = await parser.getText();
   return {
-    text: String(parsed?.text || '').trim(),
-    pageCount: Number(parsed?.numpages || 1) || 1,
+    text: String(result?.text || '').trim(),
+    pageCount: Number(result?.numpages || result?.total || 1) || 1,
   };
+} finally {
+  if (typeof parser.destroy === 'function') {
+    await parser.destroy().catch(() => {});
+  }
+}
+}
+
+const cjsPdfParse =
+pdfParseModule && typeof pdfParseModule.default === 'function'
+  ? pdfParseModule.default
+  : require('pdf-parse');
+
+const parsed = await cjsPdfParse(buffer);
+return {
+text: String(parsed?.text || '').trim(),
+pageCount: Number(parsed?.numpages || 1) || 1,
+};
 }
 
 function extractKeyDates(text = '') {
