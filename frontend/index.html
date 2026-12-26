@@ -302,8 +302,8 @@
 
       $('clausesEmpty').classList.toggle('hidden', filtered.length > 0);
       $('clausesList').innerHTML = filtered.map((c) => {
-        const text = typeof c === 'string' ? c : (c.clause || c.text || c.summary || JSON.stringify(c));
-        const lvl = typeof c === 'object' && (c.level || c.risk || c.severity) ? `[${String(c.level || c.risk || c.severity).toUpperCase()}]` : '';
+        const text = typeof c === 'string' ? c : (c.label || c.clause || c.text || c.summary || JSON.stringify(c));
+        const lvl = typeof c === 'object' && (c.severity || c.level || c.risk) ? `[${String(c.severity || c.level || c.risk).toUpperCase()}]` : '';
         return `<li><strong>${lvl}</strong> ${text}</li>`;
       }).join('');
 
