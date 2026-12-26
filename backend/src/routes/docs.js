@@ -28,33 +28,32 @@ async function extractPdfInfo(buffer) {
       const inner = [...m[1].matchAll(/\(([^()\\]*(?:\\.[^()\\]*)*)\)/g)].map((x) => x[1]).join('');
       if (inner) out.push(inner);
     }
+    for (const m of content.matchAll(/<([0-9A-Fa-f\s]{4,})>\s*Tj/g)) {
+      const hex = m[1].replace(/\s+/g, '');
+      const decodedHex = Buffer.from(hex, 'hex').toString('latin1').replace(/[^\x20-\x7E]+/g, ' ').trim();
+      if (decodedHex) out.push(decodedHex);
+    }
     return out.join(' ');
   };
 
   const directOps = extractOperators(raw);
   if (directOps.trim()) chunks.push(directOps);
 
-  const streamRegex = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
+  const streamRegex = /stream[\r\n]+([\s\S]*?)[\r\n]+endstream/g;
   for (const m of raw.matchAll(streamRegex)) {
     const streamBuf = Buffer.from(m[1], 'latin1');
     let decoded = null;
-    try {
-      decoded = zlib.inflateSync(streamBuf).toString('latin1');
-    } catch {
+    for (const fn of [zlib.inflateSync, zlib.inflateRawSync, zlib.unzipSync]) {
       try {
-        decoded = zlib.inflateRawSync(streamBuf).toString('latin1');
-      } catch {
-        decoded = null;
-      }
+        decoded = fn(streamBuf).toString('latin1');
+        break;
+      } catch {}
     }
     if (decoded) {
       const opsText = extractOperators(decoded);
-      if (opsText.trim()) {
-        chunks.push(opsText);
-      } else {
-        const readable = decoded.replace(/[^\x20-\x7E\r\n]+/g, ' ').trim();
-        if (readable.length > 20) chunks.push(readable);
-      }
+      if (opsText.trim()) chunks.push(opsText);
+      const readable = decoded.replace(/[^\x20-\x7E\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+      if (readable.length > 10) chunks.push(readable);
     }
   }
 
