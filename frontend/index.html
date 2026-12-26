@@ -69,6 +69,7 @@
       background: rgba(251,191,36,0.18);
       color: #fde68a;
       border: 1px solid rgba(251,191,36,0.4);
+      text-transform: uppercase;
     }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
     th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid rgba(255,255,255,0.08); }
@@ -189,8 +190,48 @@
     let authMode = 'login';
     let token = localStorage.getItem('crs_token') || '';
     let currentUser = JSON.parse(localStorage.getItem('crs_user') || 'null');
-    let latestReport = null;
+    let latestPayload = null;
     let activeFilter = 'ALL';
+
+    function escapePdfText(str = '') {
+      return String(str).replace(/[^\x20-\x7E]/g, ' ').replace(/([\\()])/g, '\\$1');
+    }
+
+    function buildSimplePdfBlob(lines) {
+      const textOps = ['BT', '/F1 11 Tf', '48 760 Td', '15 TL'];
+      lines.slice(0, 42).forEach((line, idx) => {
+        const safe = escapePdfText(line).slice(0, 95);
+        if (idx === 0) {
+          textOps.push(`(${safe}) Tj`);
+        } else {
+          textOps.push(`T* (${safe}) Tj`);
+        }
+      });
+      textOps.push('ET');
+      const stream = textOps.join('\n');
+
+      const objects = [
+        '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj',
+        '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj',
+        '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj',
+        '4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj',
+        `5 0 obj << /Length ${stream.length} >> stream\n${stream}\nendstream endobj`
+      ];
+
+      let pdf = '%PDF-1.4\n';
+      const offsets = [0];
+      for (const obj of objects) {
+        offsets.push(pdf.length);
+        pdf += obj + '\n';
+      }
+      const xrefStart = pdf.length;
+      pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+      for (let i = 1; i < offsets.length; i++) {
+        pdf += String(offsets[i]).padStart(10, '0') + ' 00000 n \n';
+      }
+      pdf += `trailer << /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF`;
+      return new Blob([pdf], { type: 'application/pdf' });
+    }
 
     function setAuthMode(mode) {
       authMode = mode;
@@ -222,36 +263,57 @@
       }
     }
 
-    function renderReport(report) {
-      latestReport = report;
-      if (!report) return;
+    function normalizeReport(payload) {
+      if (!payload) return null;
+      const analysis = payload.analysis || payload.report || payload;
+      const rawFindings = analysis.findings || analysis.clauses || payload.red_flags_json || [];
+      const findings = Array.isArray(rawFindings)
+        ? rawFindings
+        : (typeof rawFindings === 'string' ? JSON.parse(rawFindings || '[]') : []);
 
-      const score = report.riskScore ?? report.risk_score ?? '--';
-      const level = report.riskLevel || report.risk_level || 'ANALYZED';
-      $('riskScore').textContent = `${score}/100`;
-      $('riskBadge').textContent = level;
-      $('summaryText').textContent = report.summary || 'Analysis completed.';
+      const rawDates = payload.keyDates || analysis.keyDates || payload.key_dates_json || [];
+      const keyDates = Array.isArray(rawDates)
+        ? rawDates
+        : (typeof rawDates === 'string' ? JSON.parse(rawDates || '[]') : []);
 
-      const clauses = report.clauses || report.findings || [];
+      return {
+        title: payload.title || 'Untitled Contract',
+        pageCount: payload.pageCount ?? payload.page_count ?? 1,
+        riskScore: analysis.riskScore ?? analysis.risk_score ?? 0,
+        riskLevel: analysis.riskLevel || analysis.risk_level || 'LOW',
+        summary: analysis.summary || payload.summary_text || 'Analysis completed.',
+        findings,
+        keyDates
+      };
+    }
+
+    function renderReport(payload) {
+      const r = normalizeReport(payload);
+      if (!r) return;
+      latestPayload = r;
+
+      $('riskScore').textContent = `${r.riskScore}/100`;
+      $('riskBadge').textContent = r.riskLevel;
+      $('summaryText').textContent = r.summary;
+
       const filtered = activeFilter === 'ALL'
-        ? clauses
-        : clauses.filter((c) => String(c.level || c.risk || '').toUpperCase().includes(activeFilter));
+        ? r.findings
+        : r.findings.filter((c) => String(c?.level || c?.risk || c?.severity || '').toUpperCase().includes(activeFilter));
 
       $('clausesEmpty').classList.toggle('hidden', filtered.length > 0);
       $('clausesList').innerHTML = filtered.map((c) => {
         const text = typeof c === 'string' ? c : (c.clause || c.text || c.summary || JSON.stringify(c));
-        const lvl = typeof c === 'object' && (c.level || c.risk) ? ` [${c.level || c.risk}]` : '';
+        const lvl = typeof c === 'object' && (c.level || c.risk || c.severity) ? `[${String(c.level || c.risk || c.severity).toUpperCase()}]` : '';
         return `<li><strong>${lvl}</strong> ${text}</li>`;
       }).join('');
 
-      const flags = report.redFlags || report.red_flags || [];
-      $('redFlagsList').innerHTML = flags.length
-        ? flags.map((f) => `<li>${typeof f === 'string' ? f : (f.text || JSON.stringify(f))}</li>`).join('')
+      const highFlags = r.findings.filter((c) => String(c?.level || c?.risk || c?.severity || '').toUpperCase().includes('HIGH'));
+      $('redFlagsList').innerHTML = highFlags.length
+        ? highFlags.map((f) => `<li>${typeof f === 'string' ? f : (f.clause || f.text || f.summary || JSON.stringify(f))}</li>`).join('')
         : '<li class="muted">No red flags detected.</li>';
 
-      const dates = report.keyDates || report.key_dates || [];
-      $('datesList').innerHTML = dates.length
-        ? dates.map((d) => `<li>${typeof d === 'string' ? d : (d.label ? `${d.label}: ${d.value}` : JSON.stringify(d))}</li>`).join('')
+      $('datesList').innerHTML = r.keyDates.length
+        ? r.keyDates.map((d) => `<li>${typeof d === 'string' ? d : (d.label ? `${d.label}: ${d.value}` : JSON.stringify(d))}</li>`).join('')
         : '<li class="muted">No dates extracted.</li>';
     }
 
@@ -268,18 +330,18 @@
       }
       const docs = data.documents || [];
       $('docsBody').innerHTML = docs.map((d) => {
-        const sum = d.summary || d.report?.summary || '';
+        const sum = d.summary_text || d.summary || '';
         return `<tr>
           <td>${d.id ?? ''}</td>
           <td>${d.title || d.filename || 'Document'}</td>
-          <td>${d.pages ?? d.page_count ?? '-'}</td>
-          <td>${d.riskScore ?? d.risk_score ?? '-'}</td>
+          <td>${d.page_count ?? d.pageCount ?? '-'}</td>
+          <td>${d.risk_score ?? d.riskScore ?? '-'}</td>
           <td>${String(sum).slice(0, 90)}</td>
         </tr>`;
       }).join('');
 
-      if (docs.length && !latestReport) {
-        renderReport(docs[0].report || docs[0]);
+      if (docs.length && !latestPayload) {
+        renderReport(docs[0]);
       }
     }
 
@@ -326,7 +388,7 @@
     $('logoutBtn').onclick = () => {
       token = '';
       currentUser = null;
-      latestReport = null;
+      latestPayload = null;
       localStorage.removeItem('crs_token');
       localStorage.removeItem('crs_user');
       syncAuthUI();
@@ -354,11 +416,11 @@
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          $('analyzeStatus').textContent = data.error || `Analyze failed (${res.status})`;
+          $('analyzeStatus').textContent = data.detail ? `${data.error}: ${data.detail}` : (data.error || `Analyze failed (${res.status})`);
           $('analyzeStatus').className = 'status err';
           return;
         }
-        renderReport(data.report || data.document || data);
+        renderReport(data);
         $('analyzeStatus').textContent = 'Analysis complete.';
         $('analyzeStatus').className = 'status';
         await loadDocs();
@@ -375,7 +437,7 @@
         document.querySelectorAll('.filter-btn').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
         activeFilter = btn.dataset.filter;
-        if (latestReport) renderReport(latestReport);
+        if (latestPayload) renderReport(latestPayload);
       };
     });
 
@@ -388,20 +450,36 @@
         headers: { Authorization: `Bearer ${token}` }
       });
       if (res.ok) {
-        latestReport = null;
+        latestPayload = null;
         $('docsBody').innerHTML = '';
         $('riskScore').textContent = '--/100';
+        $('riskBadge').textContent = 'IDLE';
         $('summaryText').textContent = 'No document analyzed yet.';
+        $('clausesList').innerHTML = '';
+        $('clausesEmpty').classList.remove('hidden');
+        $('redFlagsList').innerHTML = '<li class="muted">No red flags yet.</li>';
+        $('datesList').innerHTML = '<li class="muted">No dates extracted yet.</li>';
       }
     };
 
     $('downloadReportBtn').onclick = () => {
-      if (!latestReport) return;
-      const blob = new Blob([JSON.stringify(latestReport, null, 2)], { type: 'application/json' });
+      if (!latestPayload) return;
+      const lines = [
+        'Contract Risk Summary Report',
+        `Title: ${latestPayload.title}`,
+        `Pages: ${latestPayload.pageCount}`,
+        `Risk Score: ${latestPayload.riskScore}/100 (${latestPayload.riskLevel})`,
+        `Summary: ${latestPayload.summary}`,
+        'Key Dates:',
+        ...(latestPayload.keyDates.length ? latestPayload.keyDates.map((d) => `- ${typeof d === 'string' ? d : JSON.stringify(d)}`) : ['- None']),
+        'Findings:',
+        ...(latestPayload.findings.length ? latestPayload.findings.map((f) => `- ${typeof f === 'string' ? f : (f.clause || f.summary || JSON.stringify(f))}`) : ['- None'])
+      ];
+      const blob = buildSimplePdfBlob(lines);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'contract-risk-report.json';
+      a.download = 'contract-risk-report.pdf';
       a.click();
       URL.revokeObjectURL(url);
     };
