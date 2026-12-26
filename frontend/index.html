@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -132,10 +132,7 @@
   </main>
 
   <script>
-    const API_BASE =
-      window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
-        ? 'http://localhost:4000'
-        : 'https://contract-risk-summarizer-backend.vercel.app';
+    const API_BASE = 'https://contract-risk-summarizer-backend.vercel.app';
 
     let mode = 'register'; // 'register' | 'login'
 
