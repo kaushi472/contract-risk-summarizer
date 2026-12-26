@@ -1,4 +1,4 @@
-import crypto from 'crypto';
+﻿import crypto from 'crypto';
 import { createRequire } from 'module';
 import { Router } from 'express';
 import jwt from 'jsonwebtoken';
@@ -10,38 +10,58 @@ const require = createRequire(import.meta.url);
 const router = Router();
 
 async function extractPdfInfo(buffer) {
-let pdfParseModule = null;
-try {
-pdfParseModule = await import('pdf-parse');
-} catch {
-pdfParseModule = null;
-}
-
-if (pdfParseModule && typeof pdfParseModule.PDFParse === 'function') {
-const parser = new pdfParseModule.PDFParse({ data: buffer });
-try {
-  const result = await parser.getText();
-  return {
-    text: String(result?.text || '').trim(),
-    pageCount: Number(result?.numpages || result?.total || 1) || 1,
-  };
-} finally {
-  if (typeof parser.destroy === 'function') {
-    await parser.destroy().catch(() => {});
+  let pdfParseModule = null;
+  try {
+    pdfParseModule = await import('pdf-parse');
+  } catch {
+    try {
+      pdfParseModule = require('pdf-parse');
+    } catch {
+      pdfParseModule = null;
+    }
   }
-}
-}
 
-const cjsPdfParse =
-pdfParseModule && typeof pdfParseModule.default === 'function'
-  ? pdfParseModule.default
-  : require('pdf-parse');
+  if (pdfParseModule && typeof pdfParseModule.PDFParse === 'function') {
+    const parser = new pdfParseModule.PDFParse({ data: buffer });
+    try {
+      const result = await parser.getText();
+      return {
+        text: String(result?.text || '').trim(),
+        pageCount: Number(result?.numpages || result?.total || 1) || 1,
+      };
+    } finally {
+      if (typeof parser.destroy === 'function') {
+        await parser.destroy().catch(() => {});
+      }
+    }
+  }
 
-const parsed = await cjsPdfParse(buffer);
-return {
-text: String(parsed?.text || '').trim(),
-pageCount: Number(parsed?.numpages || 1) || 1,
-};
+  const fn =
+    typeof pdfParseModule === 'function'
+      ? pdfParseModule
+      : typeof pdfParseModule?.default === 'function'
+        ? pdfParseModule.default
+        : null;
+
+  if (fn) {
+    const parsed = await fn(buffer);
+    return {
+      text: String(parsed?.text || '').trim(),
+      pageCount: Number(parsed?.numpages || parsed?.total || 1) || 1,
+    };
+  }
+
+  const fallbackText = buffer
+    .toString('latin1')
+    .replace(/[^\x20-\x7E\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 15000);
+
+  return {
+    text: fallbackText || 'PDF uploaded (text extraction fallback).',
+    pageCount: 1,
+  };
 }
 
 function extractKeyDates(text = '') {
